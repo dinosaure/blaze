@@ -201,6 +201,20 @@ let setup_happy_eyeballs =
 
 (* Nameservers (for DNS) options. *)
 
+let ipaddr_with_port_of_string ~default str =
+  match Ipaddr.with_port_of_string ~default str with
+  | Ok _ as value -> value
+  | Error _ as err -> begin
+      let host, port =
+        match String.split_on_char ':' str with
+        | [ host; port ] -> (host, int_of_string_opt port)
+        | _ -> (str, Some default) in
+      match (port, Unix.gethostbyname host) with
+      | Some port, { Unix.h_addr_list; _ } when Array.length h_addr_list > 0 ->
+          Ok (Ipaddr_unix.of_inet_addr h_addr_list.(0), port)
+      | _ | (exception Not_found) -> err
+    end
+
 let nameserver_of_string str =
   let ( let* ) = Result.bind in
   match String.split_on_char ':' str with
@@ -209,13 +223,13 @@ let nameserver_of_string str =
       match String.split_on_char '!' str with
       | [ nameserver ] ->
           let* ipaddr, port =
-            Ipaddr.with_port_of_string ~default:853 nameserver in
+            ipaddr_with_port_of_string ~default:853 nameserver in
           let* authenticator = Ca_certs.authenticator () in
           let* tls = Tls.Config.client ~authenticator () in
           Ok (`Tcp, `Tls (tls, ipaddr, port))
       | nameserver :: authenticator ->
           let* ipaddr, port =
-            Ipaddr.with_port_of_string ~default:853 nameserver in
+            ipaddr_with_port_of_string ~default:853 nameserver in
           let authenticator = String.concat "!" authenticator in
           let* authenticator = X509.Authenticator.of_string authenticator in
           let time () = Some (Ptime.v (Ptime_clock.now_d_ps ())) in
@@ -225,11 +239,11 @@ let nameserver_of_string str =
       | [] -> assert false)
   | "tcp" :: nameserver ->
       let str = String.concat ":" nameserver in
-      let* ipaddr, port = Ipaddr.with_port_of_string ~default:53 str in
+      let* ipaddr, port = ipaddr_with_port_of_string ~default:53 str in
       Ok (`Tcp, `Plaintext (ipaddr, port))
   | "udp" :: nameserver | nameserver ->
       let str = String.concat ":" nameserver in
-      let* ipaddr, port = Ipaddr.with_port_of_string ~default:53 str in
+      let* ipaddr, port = ipaddr_with_port_of_string ~default:53 str in
       Ok (`Udp, `Plaintext (ipaddr, port))
 
 type nameserver =
