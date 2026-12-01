@@ -154,17 +154,18 @@ let receive : type ctx error.
   let politely_close v =
     let* () = send ctx PP_221 [ "Bye, bobby!" ] in
     return v in
-  let rec go () =
+  let finish = function [] -> `Quit | mails -> `Mails (List.rev mails) in
+  let rec go mails () =
     let+ command = recv ctx Any in
     match command with
-    | Ok `Quit -> politely_close `Quit
+    | Ok `Quit -> politely_close (finish mails)
     | Ok (`Mail from) ->
         let* () = send ctx PP_250 [ "Ok, buddy!" ] in
-        recipients ~from []
+        recipients mails ~from []
     | Error err -> fail err
-    | Ok `Reset -> send ctx PP_250 [ "Yes buddy!" ] >>= go
-    | Ok _v -> send ctx PN_503 [ "Command out of sequence." ] >>= go
-  and recipients ~from acc =
+    | Ok `Reset -> send ctx PP_250 [ "Yes buddy!" ] >>= go mails
+    | Ok _v -> send ctx PN_503 [ "Command out of sequence." ] >>= go mails
+  and recipients mails ~from acc =
     let* command = recv ctx Any in
     match command with
     | `Data -> (
@@ -176,31 +177,31 @@ let receive : type ctx error.
             let* () =
               send ctx Value.TP_354 [ "Ok buddy! Finish it with <crlf>.<crlf>" ]
             in
-            mail ~from (List.rev acc) (Buffer.create 0x100))
+            mail mails ~from (List.rev acc) (Buffer.create 0x100))
     | `Recipient v ->
         send ctx PP_250 [ "Ok, bobby!" ] >>= fun () ->
-        recipients ~from (v :: acc)
-    | `Reset -> send ctx PP_250 [ "Ok, bobby!" ] >>= go
-    | `Quit -> politely_close `Quit
+        recipients mails ~from (v :: acc)
+    | `Reset -> send ctx PP_250 [ "Ok, bobby!" ] >>= go mails
+    | `Quit -> politely_close (finish mails)
     | _ ->
         send ctx PN_503 [ "Command out of sequence." ] >>= fun () ->
-        recipients ~from acc
-  and mail ~from recipients buf =
+        recipients mails ~from acc
+  and mail mails ~from recipients buf =
     run flow (recv ctx Payload) |> function
     | Error err -> Colombe.State.Error err
-    | Ok ".." ->
-        Buffer.add_char buf '.' ;
-        mail ~from recipients buf
     | Ok "." ->
         let* () = send ctx PP_250 [ "Mail sended, buddy!" ] in
-        let* () = recv ctx Quit in
         let res = (domain_from, from, recipients, Buffer.contents buf) in
-        politely_close (`Mail res)
+        go (res :: mails) ()
+    | Ok str when String.length str > 1 && str.[0] = '.' ->
+        Buffer.add_string buf (String.sub str 1 (String.length str - 1)) ;
+        Buffer.add_string buf "\r\n" ;
+        mail mails ~from recipients buf
     | Ok str ->
         Buffer.add_string buf str ;
         Buffer.add_string buf "\r\n" ;
-        mail ~from recipients buf in
-  go ()
+        mail mails ~from recipients buf in
+  go [] ()
 
 let handle ~sockaddr ~domain flow =
   let open Colombe in
@@ -430,8 +431,10 @@ let serve with_metadata kind sockaddr domain output =
     in
     match res with
     | Ok `Quit -> go socket
-    | Ok (`Mail (domain_from, from, recipients, mail)) ->
-        show ~with_metadata ~domain_from ~from ~recipients mail output ;
+    | Ok (`Mails mails) ->
+        let fn (domain_from, from, recipients, mail) =
+          show ~with_metadata ~domain_from ~from ~recipients mail output in
+        List.iter fn mails ;
         if is_simple output then Ok (Unix.close socket) else go socket
     | Error err ->
         Fmt.epr "[%a][%a]: %a.\n%!"
