@@ -24,7 +24,7 @@ Tests on DMARC fields
                  ✓ dmarc (header.from="github.com")
   $ blaze dmarc verify --hostname omelet 003.mail -o 003.dmarc
   $ blaze dmarc collect 003.dmarc
-         omelet: 🞩 spf
+         omelet: spf=softfail
                  ✓ dkim (header.i=@janestreet.com header.s="google"
                          header.b="MglJGvGH")
                  ✓ dmarc (header.from="janestreet.com")
